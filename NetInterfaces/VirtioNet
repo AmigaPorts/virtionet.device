@@ -1,0 +1,4 @@
+# Virtio network device (QEMU and other virtual machines)
+device=virtionet.device
+unit=0
+configure=dhcp

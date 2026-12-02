@@ -103,6 +103,7 @@ static BOOL findCapabilities(struct VirtioHardware* nic)
                 case VIRTIO_CAP_NOTIFY:
                     if (!nic->notify && length >= 2) {
                         nic->notify = mapBar(nic, bar, offset, length);
+                        nic->notify_length = length;
                         nic->notify_multiplier = pci_read_config_long(position + VIRTIO_CAP_MULTIPLIER, device);
                     }
                     break;

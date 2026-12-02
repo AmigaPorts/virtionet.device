@@ -234,7 +234,7 @@ BOOL performIO(struct VNetUnit* unit, struct IOSana2Req* request)
             copyBytes(request->ios2_SrcAddr, unit->address, 6);
             copyBytes(request->ios2_DstAddr, unit->hardware.mac, 6);
             break;
-        case S2_CONFIGINTERFACE:
+        case S2_CONFIGINTERFACE: {
             if (unit->configured) {
                 request->ios2_Req.io_Error = S2ERR_BAD_STATE;
                 request->ios2_WireError = S2WERR_IS_CONFIGURED;
@@ -248,9 +248,20 @@ BOOL performIO(struct VNetUnit* unit, struct IOSana2Req* request)
                 request->ios2_WireError = S2WERR_SRC_ADDRESS;
                 break;
             }
+            UBYTE previous[6];
+
+            copyBytes(previous, unit->address, 6);
             copyBytes(unit->address, request->ios2_SrcAddr, 6);
             unit->configured = TRUE;
-            return bringOnline(unit, request);
+            bringOnline(unit, request);
+
+            // Leave the unit unconfigured if it did not come online, so the client can retry.
+            if (request->ios2_Req.io_Error) {
+                unit->configured = FALSE;
+                copyBytes(unit->address, previous, 6);
+            }
+            return TRUE;
+        }
         case S2_ONLINE:
             return bringOnline(unit, request);
         case S2_OFFLINE:
@@ -260,10 +271,11 @@ BOOL performIO(struct VNetUnit* unit, struct IOSana2Req* request)
                 request->ios2_WireError = S2WERR_RCVREL_HDW_ERR;
             }
             reportEvents(unit, S2EVENT_OFFLINE);
-            flushRequests(unit, NULL, S2ERR_OUTOFSERVICE);
+            // Queued commands such as a following S2_ONLINE, and event waiters, stay pending.
+            flushRequests(unit, NULL, FLUSH_DATA, S2ERR_OUTOFSERVICE, S2WERR_UNIT_OFFLINE);
             break;
         case CMD_FLUSH:
-            flushRequests(unit, NULL, IOERR_ABORTED);
+            flushRequests(unit, NULL, FLUSH_DATA | FLUSH_EVENTS, IOERR_ABORTED, 0);
             break;
         case CMD_READ:
         case S2_READORPHAN:
@@ -509,7 +521,15 @@ void receivePackets(struct VNetUnit* unit)
         } else {
             ULONG type = (ULONG)packet[12] << 8 | packet[13];
 
-            if (type <= 1500 && type > (ULONG)length - 14) {
+            BOOL wanted = FALSE;
+
+            // The device delivers every frame on the segment, so ignore those no opener accepts.
+            for (struct Node* node = unit->openers.lh_Head; node->ln_Succ && !wanted; node = node->ln_Succ) {
+                wanted = acceptsAddress(unit, (void*)node, packet);
+            }
+            if (!wanted) {
+                // Not for this station.
+            } else if (type <= 1500 && type > (ULONG)length - 14) {
                 ++unit->stats.BadData;
             } else {
                 ++unit->stats.PacketsReceived;

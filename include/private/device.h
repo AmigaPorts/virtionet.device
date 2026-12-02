@@ -82,7 +82,14 @@ BOOL performIO(struct VNetUnit* unit, struct IOSana2Req* request);
 void receivePackets(struct VNetUnit* unit);
 void transmitPackets(struct VNetUnit* unit);
 void reportEvents(struct VNetUnit* unit, ULONG events);
-void flushRequests(struct VNetUnit* unit, struct VNetOpener* opener, BYTE error);
+enum {
+    FLUSH_DATA = 1,   // pending reads, orphan reads, writes and in-flight transmits
+    FLUSH_EVENTS = 2, // pending S2_ONEVENT requests
+    FLUSH_QUEUED = 4, // requests not yet taken from the unit's message port
+    FLUSH_ALL = FLUSH_DATA | FLUSH_EVENTS | FLUSH_QUEUED
+};
+
+void flushRequests(struct VNetUnit* unit, struct VNetOpener* opener, ULONG which, BYTE error, ULONG wire);
 void beginIO(struct IOSana2Req* request asm("a1"), struct VNetBase* base asm("a6"));
 LONG abortIO(struct IOSana2Req* request asm("a1"), struct VNetBase* base asm("a6"));
 void replyRequest(struct VNetUnit* unit, struct IOSana2Req* request, BYTE error, ULONG wire);

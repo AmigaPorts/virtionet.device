@@ -43,7 +43,8 @@ static LONG deviceOpen(
             break;
         }
     }
-    if (!unit || unit->failed) {
+    // A running unit that failed stays unusable until its openers close; a stopped one restarts.
+    if (!unit || (unit->running && unit->failed)) {
         goto done;
     }
     if (unit->unit.unit_OpenCnt && (unit->exclusive || (flags & SANA2OPF_MINE))) {
@@ -83,6 +84,10 @@ static LONG deviceOpen(
         unit->task.tc_SPUpper = unit->stack + sizeof(unit->stack);
         unit->task.tc_SPReg = unit->task.tc_SPUpper;
         initializeList(&unit->task.tc_MemEntry);
+        unit->ready = FALSE;
+        unit->quit = FALSE;
+        unit->failed = FALSE;
+        unit->configured = FALSE;
         unit->running = TRUE;
         AddTask(&unit->task, (APTR)unitTask, NULL);
         Wait(unit->ready_signal);
@@ -117,6 +122,30 @@ done:
     return error;
 }
 
+// Stop an idle unit's task, resetting the device and freeing its DMA memory.
+static void stopUnit(struct VNetUnit* unit)
+{
+    struct ExecBase* SysBase = unit->base->exec_base;
+
+    if (!unit->running) {
+        return;
+    }
+    BYTE signal = AllocSignal(-1);
+
+    // Without a signal the task keeps running; Expunge then declines to unload.
+    if (signal < 0) {
+        return;
+    }
+    unit->caller = FindTask(NULL);
+    unit->ready_signal = 1UL << signal;
+    SetSignal(0, unit->ready_signal);
+    unit->quit = TRUE;
+    Signal(&unit->task, SIGBREAKF_CTRL_C);
+    Wait(unit->ready_signal);
+    unit->caller = NULL;
+    FreeSignal(signal);
+}
+
 static BPTR deviceClose(struct IOSana2Req* request asm("a1"), struct VNetBase* base asm("a6"))
 {
     struct ExecBase* SysBase = base->exec_base;
@@ -127,7 +156,7 @@ static BPTR deviceClose(struct IOSana2Req* request asm("a1"), struct VNetBase* b
     if (request->ios2_Req.io_Message.mn_Length >= sizeof(*request)) {
         struct VNetOpener* opener = request->ios2_BufferManagement;
 
-        flushRequests(unit, opener, IOERR_ABORTED);
+        flushRequests(unit, opener, FLUSH_ALL, IOERR_ABORTED, 0);
         Remove(&opener->node);
         struct Node* node;
 
@@ -148,6 +177,9 @@ static BPTR deviceClose(struct IOSana2Req* request asm("a1"), struct VNetBase* b
     request->ios2_Req.io_Device = (void*)-1;
     request->ios2_Req.io_Unit = (void*)-1;
     ReleaseSemaphore(&unit->semaphore);
+    if (!unit->unit.unit_OpenCnt) {
+        stopUnit(unit);
+    }
     BOOL expunge = base->device.dd_Library.lib_Flags & LIBF_DELEXP;
 
     ReleaseSemaphore(&base->semaphore);
@@ -158,40 +190,19 @@ static BPTR deviceExpunge(struct VNetBase* base asm("a6"))
 {
     struct ExecBase* SysBase = base->exec_base;
 
-    ObtainSemaphore(&base->semaphore);
+    // Exec may call Expunge under Forbid from a low-memory handler, so never wait here.
     base->device.dd_Library.lib_Flags |= LIBF_DELEXP;
-    if (base->device.dd_Library.lib_OpenCnt) {
-        ReleaseSemaphore(&base->semaphore);
+    if (base->device.dd_Library.lib_OpenCnt || !AttemptSemaphore(&base->semaphore)) {
         return 0;
     }
-    BYTE signal = AllocSignal(-1);
-
-    if (signal < 0) {
-        ReleaseSemaphore(&base->semaphore);
-        return 0;
-    }
-    BOOL stopped = TRUE;
-
     for (struct Node* node = base->units.lh_Head; node->ln_Succ; node = node->ln_Succ) {
         struct VNetUnit* unit = (void*)((UBYTE*)node - offsetof(struct VNetUnit, node));
 
-        if (unit->running) {
-            unit->caller = FindTask(NULL);
-            unit->ready_signal = 1UL << signal;
-            SetSignal(0, unit->ready_signal);
-            unit->quit = TRUE;
-            Signal(&unit->task, SIGBREAKF_CTRL_C);
-            Wait(unit->ready_signal);
-            unit->caller = NULL;
-        }
+        // Unit tasks stop when their last opener closes; one still running has a wedged device.
         if (unit->running || unit->allocation || unit->hardware.device) {
-            stopped = FALSE;
+            ReleaseSemaphore(&base->semaphore);
+            return 0;
         }
-    }
-    FreeSignal(signal);
-    if (!stopped) {
-        ReleaseSemaphore(&base->semaphore);
-        return 0;
     }
     struct Node* node;
 

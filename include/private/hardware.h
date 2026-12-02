@@ -31,6 +31,7 @@ struct VirtioHardware {
     UBYTE* isr;
     UBYTE* config;
     ULONG notify_multiplier;
+    ULONG notify_length;
     ULONG features;
     UBYTE mac[6];
     UBYTE* dma;

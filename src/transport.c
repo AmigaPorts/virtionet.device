@@ -135,6 +135,10 @@ static BOOL setupQueue(struct VirtioHardware* nic, UWORD number, struct VirtioQu
 
     ULONG notify = (ULONG)readWord(nic, VIRTIO_COMMON_QUEUE_NOTIFY_OFF) * nic->notify_multiplier;
 
+    // The 16-bit notify write must stay inside the mapped notification region.
+    if (notify > nic->notify_length - 2) {
+        return FALSE;
+    }
     queue->notify = nic->notify + notify;
     writeWord(nic, VIRTIO_COMMON_QUEUE_ENABLE, 1);
     return TRUE;
@@ -156,14 +160,15 @@ BOOL virtioInterrupt(struct VirtioHardware* nic)
 {
     struct Library* PCIEBase = nic->pci;
 
-    if (!nic->online) {
+    if (nic->msix) {
+        return nic->online;
+    }
+    if (!nic->isr) {
         return FALSE;
     }
-    if (nic->msix) {
-        return TRUE;
-    }
 
-    // Reading the ISR status acknowledges and deasserts INTx (Virtio 4.1.4.5).
+    // Reading the ISR status acknowledges and deasserts INTx (Virtio 4.1.4.5). Always read it,
+    // even while going offline, or a shared level-triggered line stays asserted.
     return (pci_inb(nic->isr) & (VIRTIO_ISR_QUEUE | VIRTIO_ISR_CONFIG)) != 0;
 }
 

@@ -17,14 +17,19 @@ void replyRequest(struct VNetUnit* unit, struct IOSana2Req* request, BYTE error,
     ReplyMsg(&request->ios2_Req.io_Message);
 }
 
-void flushRequests(struct VNetUnit* unit, struct VNetOpener* opener, BYTE error)
+void flushRequests(struct VNetUnit* unit, struct VNetOpener* opener, ULONG which, BYTE error, ULONG wire)
 {
     struct ExecBase* SysBase = unit->base->exec_base;
-    struct List* lists[] = {&unit->queue->mp_MsgList, &unit->reads, &unit->writes, &unit->events, &unit->orphans};
+    struct List* lists[] = {&unit->reads, &unit->writes, &unit->orphans, &unit->events, &unit->queue->mp_MsgList};
+    static const ULONG kinds[] = {FLUSH_DATA, FLUSH_DATA, FLUSH_DATA, FLUSH_EVENTS, FLUSH_QUEUED};
 
     Disable();
     for (unsigned i = 0; i < sizeof(lists) / sizeof(*lists); ++i) {
         struct Node* next;
+
+        if (!(which & kinds[i])) {
+            continue;
+        }
 
         for (struct Node* node = lists[i]->lh_Head; node->ln_Succ; node = next) {
             next = node->ln_Succ;
@@ -36,17 +41,17 @@ void flushRequests(struct VNetUnit* unit, struct VNetOpener* opener, BYTE error)
                 continue;
             }
             Remove(node);
-            replyRequest(unit, request, error, S2WERR_UNIT_OFFLINE);
+            replyRequest(unit, request, error, wire);
         }
     }
-    for (unsigned i = 0; i < VIRTIO_RING_COUNT; ++i) {
+    for (unsigned i = 0; i < VIRTIO_RING_COUNT && (which & FLUSH_DATA); ++i) {
         struct IOSana2Req* request = unit->transmit[i];
 
         if (!request || (opener && request->ios2_BufferManagement != opener)) {
             continue;
         }
         unit->transmit[i] = NULL;
-        replyRequest(unit, request, error, S2WERR_UNIT_OFFLINE);
+        replyRequest(unit, request, error, wire);
     }
     Enable();
 }
@@ -80,8 +85,8 @@ void unitTask(void)
         unit->timer->tr_node.io_Device = NULL;
         goto done;
     }
+    // A setup failure is not latched: the task exits and the next OpenDevice retries.
     if (!openHardware(unit)) {
-        unit->failed = TRUE;
         goto done;
     }
     unit->ready = TRUE;
@@ -148,7 +153,7 @@ void unitTask(void)
             if (unit->failed) {
                 virtioStop(&unit->hardware);
                 reportEvents(unit, S2EVENT_OFFLINE | S2EVENT_ERROR | S2EVENT_HARDWARE);
-                flushRequests(unit, NULL, S2ERR_OUTOFSERVICE);
+                flushRequests(unit, NULL, FLUSH_DATA, S2ERR_OUTOFSERVICE, S2WERR_UNIT_OFFLINE);
             }
         }
         if (tick) {

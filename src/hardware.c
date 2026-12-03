@@ -45,10 +45,13 @@ static UBYTE* mapBar(struct VirtioHardware* nic, unsigned bar, ULONG offset, ULO
 
     if (!nic->bars[bar]) {
         ULONG address = 0, size = 0, flags = 0;
+
         // pci_dev.base_size holds the raw BAR sizing mask, so ask for the decoded size instead.
         struct TagItem tags[] = {
-            {PRM_MemoryAddr0 + bar, (ULONG)&address}, {PRM_MemorySize0 + bar, (ULONG)&size},
-            {PRM_MemoryFlags0 + bar, (ULONG)&flags}, {TAG_DONE, 0}
+            {PRM_MemoryAddr0 + bar, (ULONG)&address},
+            {PRM_MemorySize0 + bar, (ULONG)&size},
+            {PRM_MemoryFlags0 + bar, (ULONG)&flags},
+            {TAG_DONE, 0},
         };
 
         if (GetBoardAttrsA(nic->device, tags) != 3 || !address || !size || (flags & 1)) {
@@ -210,8 +213,8 @@ BOOL virtioNegotiate(struct VirtioHardware* nic)
         }
 
         if (generation == pci_inb(nic->common + VIRTIO_COMMON_CONFIG_GENERATION)) {
-            return !(nic->mac[0] & 1) && (nic->mac[0] | nic->mac[1] | nic->mac[2] | nic->mac[3] | nic->mac[4] |
-                nic->mac[5]);
+            return !(nic->mac[0] & 1) &&
+                (nic->mac[0] | nic->mac[1] | nic->mac[2] | nic->mac[3] | nic->mac[4] | nic->mac[5]);
         }
     }
 
@@ -226,7 +229,10 @@ BOOL openVirtio(struct VirtioHardware* nic, struct Library* PCIEBase, struct pci
     }
 
     nic->owner.ln_Name = "virtionet.device";
-    struct TagItem owner[] = {{PRM_BoardOwner, (ULONG)&nic->owner}, {TAG_DONE, 0}};
+    struct TagItem owner[] = {
+        {PRM_BoardOwner, (ULONG)&nic->owner},
+        {TAG_DONE, 0},
+    };
 
     if (!SetBoardAttrsA(device, owner)) {
         return FALSE;
@@ -258,7 +264,10 @@ void closeVirtio(struct VirtioHardware* nic)
             }
         }
 
-        struct TagItem owner[] = {{PRM_BoardOwner, 0}, {TAG_DONE, 0}};
+        struct TagItem owner[] = {
+            {PRM_BoardOwner, 0},
+            {TAG_DONE, 0},
+        };
 
         SetBoardAttrsA(nic->device, owner);
         nic->device = NULL;

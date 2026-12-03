@@ -12,7 +12,7 @@
 enum {
     ETHERNET_HEADER = 14,
     ETHERNET_MINIMUM = 60,
-    ETHERNET_MAXIMUM = 1518
+    ETHERNET_MAXIMUM = 1518,
 };
 
 static void putWord(UBYTE* address, UWORD value)
@@ -204,8 +204,7 @@ BOOL virtioStart(struct VirtioHardware* nic)
 
     // Link changes are polled once a second, so configuration changes need no vector.
     writeWord(nic, VIRTIO_COMMON_MSIX_CONFIG, VIRTIO_MSI_NO_VECTOR);
-    if (readWord(nic, VIRTIO_COMMON_NUM_QUEUES) < 2 ||
-        !setupQueue(nic, VIRTIO_QUEUE_RX, &nic->rx, VIRTIO_RX_QUEUE) ||
+    if (readWord(nic, VIRTIO_COMMON_NUM_QUEUES) < 2 || !setupQueue(nic, VIRTIO_QUEUE_RX, &nic->rx, VIRTIO_RX_QUEUE) ||
         !setupQueue(nic, VIRTIO_QUEUE_TX, &nic->tx, VIRTIO_TX_QUEUE)) {
         pci_outb(VIRTIO_STATUS_FAILED, nic->common + VIRTIO_COMMON_STATUS);
         return FALSE;
@@ -226,8 +225,8 @@ BOOL virtioStart(struct VirtioHardware* nic)
         return FALSE;
     }
 
-    pci_outb(VIRTIO_STATUS_ACKNOWLEDGE | VIRTIO_STATUS_DRIVER | VIRTIO_STATUS_FEATURES_OK |
-        VIRTIO_STATUS_DRIVER_OK, nic->common + VIRTIO_COMMON_STATUS);
+    pci_outb(VIRTIO_STATUS_ACKNOWLEDGE | VIRTIO_STATUS_DRIVER | VIRTIO_STATUS_FEATURES_OK | VIRTIO_STATUS_DRIVER_OK,
+        nic->common + VIRTIO_COMMON_STATUS);
     if (pci_inb(nic->common + VIRTIO_COMMON_STATUS) & (VIRTIO_STATUS_NEEDS_RESET | VIRTIO_STATUS_FAILED)) {
         return FALSE;
     }

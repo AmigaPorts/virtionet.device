@@ -21,8 +21,8 @@ extern const UBYTE rom_end;
 static APTR deviceInit(struct VNetBase* base asm("d0"), BPTR seglist asm("a0"), struct ExecBase* SysBase asm("a6"));
 static BPTR deviceExpunge(struct VNetBase* base asm("a6"));
 
-static LONG deviceOpen(
-    struct IOSana2Req* request asm("a1"), ULONG number asm("d0"), ULONG flags asm("d1"), struct VNetBase* base asm("a6"))
+static LONG deviceOpen(struct IOSana2Req* request asm("a1"), ULONG number asm("d0"), ULONG flags asm("d1"),
+    struct VNetBase* base asm("a6"))
 {
     struct ExecBase* SysBase = base->exec_base;
     struct Library* UtilityBase = base->utility_base;
@@ -227,10 +227,29 @@ static ULONG reserved(void)
 }
 
 static const APTR vectors[] = {
-    (APTR)deviceOpen, (APTR)deviceClose, (APTR)deviceExpunge, (APTR)reserved, (APTR)beginIO, (APTR)abortIO, (APTR)-1};
+    (APTR)deviceOpen,
+    (APTR)deviceClose,
+    (APTR)deviceExpunge,
+    (APTR)reserved,
+    (APTR)beginIO,
+    (APTR)abortIO,
+    (APTR)-1,
+};
+
 static const ULONG initTable[] = {sizeof(struct VNetBase), (ULONG)vectors, 0, (ULONG)deviceInit};
-const struct Resident virtionetResident __attribute__((used, aligned(2))) = {RTC_MATCHWORD, (struct Resident*)&virtionetResident,
-    (APTR)&rom_end, RTF_AUTOINIT, LIBRARY_VERSION, NT_DEVICE, 0, (APTR)deviceName, (APTR)deviceId, (APTR)initTable};
+
+const struct Resident virtionetResident __attribute__((used, aligned(2))) = {
+    RTC_MATCHWORD,
+    (struct Resident*)&virtionetResident,
+    (APTR)&rom_end,
+    RTF_AUTOINIT,
+    LIBRARY_VERSION,
+    NT_DEVICE,
+    0,
+    (APTR)deviceName,
+    (APTR)deviceId,
+    (APTR)initTable,
+};
 
 static APTR deviceInit(struct VNetBase* base asm("d0"), BPTR seglist asm("a0"), struct ExecBase* SysBase asm("a6"))
 {

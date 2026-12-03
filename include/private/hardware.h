@@ -8,7 +8,7 @@ enum {
     VIRTIO_VENDOR = 0x1af4,
     VIRTIO_NET_MODERN = 0x1041,
     VIRTIO_NET_TRANSITIONAL = 0x1000,
-    VIRTIO_BAR_COUNT = 6
+    VIRTIO_BAR_COUNT = 6,
 };
 
 struct VirtioQueue {

@@ -37,8 +37,8 @@ int main(void)
     BOOL ok = openVirtio(&nic, PCIEBase, device) && readVirtioLink(&nic, &link);
 
     if (ok) {
-        printf("%04x:%04x MAC %02x:%02x:%02x:%02x:%02x:%02x\n", device->vendor, device->device, nic.mac[0],
-            nic.mac[1], nic.mac[2], nic.mac[3], nic.mac[4], nic.mac[5]);
+        printf("%04x:%04x MAC %02x:%02x:%02x:%02x:%02x:%02x\n", device->vendor, device->device, nic.mac[0], nic.mac[1],
+            nic.mac[2], nic.mac[3], nic.mac[4], nic.mac[5]);
         if (!link.reported) {
             puts("Link status not reported by the device");
         } else {

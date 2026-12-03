@@ -68,8 +68,7 @@ BOOL openHardware(struct VNetUnit* unit)
     if (!virtioUpdateLink(nic)) {
         return FALSE;
     }
-    unit->allocation =
-        AllocateDMAMemoryForBoard(unit->board, VIRTIO_DMA_SIZE + VIRTIO_DMA_ALIGN - 1, MEM_NONCACHEABLE);
+    unit->allocation = AllocateDMAMemoryForBoard(unit->board, VIRTIO_DMA_SIZE + VIRTIO_DMA_ALIGN - 1, MEM_NONCACHEABLE);
     if (!unit->allocation) {
         return FALSE;
     }

@@ -27,7 +27,11 @@ offline/online cycles, a check that pending reads complete in order, expunge wit
 `ColdReboot()` vector restored, and a `ColdReboot()` with the device still online, where
 QEMU's trace shows the device being reset and bus mastering turned off.
 
-It has not yet been tested with Roadshow or another TCP/IP stack.
+With Roadshow 1.15, using both MSI-X and INTx: DHCP, pings of 56 and 1472 data bytes, a
+32 MB HTTP download and upload with matching SHA-256 sums, then `NetShutdown`,
+`AddNetInterface` and a second matching download.
+
+It has not been tested with other TCP/IP stacks.
 
 ## Development
 

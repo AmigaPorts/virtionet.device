@@ -20,6 +20,7 @@ enum {
 };
 
 BOOL virtioStart(struct VirtioHardware* nic);
+void virtioHalt(struct VirtioHardware* nic);
 BOOL virtioStop(struct VirtioHardware* nic);
 BOOL virtioUpdateLink(struct VirtioHardware* nic);
 BOOL virtioInterrupt(struct VirtioHardware* nic);

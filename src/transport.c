@@ -172,6 +172,23 @@ BOOL virtioInterrupt(struct VirtioHardware* nic)
     return (pci_inb(nic->isr) & (VIRTIO_ISR_QUEUE | VIRTIO_ISR_CONFIG)) != 0;
 }
 
+// Stop the device on the way into a reset: register accesses only, with no waiting on
+// timer.device, so this may run with interrupts disabled.
+void virtioHalt(struct VirtioHardware* nic)
+{
+    if (!nic->device || !nic->common) {
+        return;
+    }
+
+    struct Library* PCIEBase = nic->pci;
+
+    nic->online = FALSE;
+    (void)virtioReset(nic);
+
+    // With bus mastering off the device cannot reach memory, even if the reset did not finish.
+    pci_write_config_word(4, pci_read_config_word(4, nic->device) & ~4, nic->device);
+}
+
 BOOL virtioStop(struct VirtioHardware* nic)
 {
     if (!nic->engines) {

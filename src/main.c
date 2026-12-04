@@ -130,20 +130,15 @@ static void stopUnit(struct VNetUnit* unit)
     if (!unit->running) {
         return;
     }
-    BYTE signal = AllocSignal(-1);
-
-    // Without a signal the task keeps running; Expunge then declines to unload.
-    if (signal < 0) {
-        return;
-    }
+    // SIGF_SINGLE needs no allocation, so the last close cannot leave a stale unit running.
     unit->caller = FindTask(NULL);
-    unit->ready_signal = 1UL << signal;
-    SetSignal(0, unit->ready_signal);
+    unit->ready_signal = SIGF_SINGLE;
+    SetSignal(0, SIGF_SINGLE);
     unit->quit = TRUE;
     Signal(&unit->task, SIGBREAKF_CTRL_C);
-    Wait(unit->ready_signal);
+    // Signalled once the task has gone, or if its controller would not stop.
+    Wait(SIGF_SINGLE);
     unit->caller = NULL;
-    FreeSignal(signal);
 }
 
 static BPTR deviceClose(struct IOSana2Req* request asm("a1"), struct VNetBase* base asm("a6"))
@@ -203,6 +198,10 @@ static BPTR deviceExpunge(struct VNetBase* base asm("a6"))
             ReleaseSemaphore(&base->semaphore);
             return 0;
         }
+    }
+    if (!removeResetHook(base)) {
+        ReleaseSemaphore(&base->semaphore);
+        return 0;
     }
     struct Node* node;
 
@@ -270,6 +269,9 @@ static APTR deviceInit(struct VNetBase* base asm("d0"), BPTR seglist asm("a0"), 
     base->device.dd_Library.lib_Revision = LIBRARY_REVISION;
     base->device.dd_Library.lib_IdString = (STRPTR)deviceId;
     base->device.dd_Library.lib_Flags = LIBF_SUMUSED | LIBF_CHANGED;
+    if (!installResetHook(base)) {
+        goto fail;
+    }
     static const UWORD identifiers[] = {VIRTIO_NET_MODERN, VIRTIO_NET_TRANSITIONAL};
     ULONG number = 0;
 

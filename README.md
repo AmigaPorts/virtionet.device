@@ -20,8 +20,14 @@ no offloads, no control queue, one queue pair.
 
 Tested on Emu68 (q35, x86_64) under QEMU with sana2loop's SanaInfo, SanaConform,
 SanaSend and SanaDump, using both MSI-X and INTx interrupts: an ARP request to
-QEMU's gateway was sent and its reply received. It has not yet been tested with
-Roadshow or another TCP/IP stack.
+QEMU's gateway was sent and its reply received.
+
+With the default MSI-X interrupts it has also passed 600 checked pings across three
+offline/online cycles, a check that pending reads complete in order, expunge with the
+`ColdReboot()` vector restored, and a `ColdReboot()` with the device still online, where
+QEMU's trace shows the device being reset and bus mastering turned off.
+
+It has not yet been tested with Roadshow or another TCP/IP stack.
 
 ## Development
 

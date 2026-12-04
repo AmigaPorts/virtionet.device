@@ -31,6 +31,7 @@ add_executable(virtionet.device
     src/beginio.c
     src/pcie.c
     src/transport.c
+    src/reset.c
     src/unit.c
     src/sana.c
 )

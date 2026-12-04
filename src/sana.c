@@ -435,29 +435,35 @@ static BOOL deliverPacket(struct VNetUnit* unit, struct VNetOpener* opener, stru
 {
     struct ExecBase* SysBase = unit->base->exec_base;
     struct Library* UtilityBase = unit->base->utility_base;
-    unsigned remaining = 0;
+    unsigned rejected = 0;
 
-    Disable();
-    for (struct Node* node = list->lh_Head; node->ln_Succ; node = node->ln_Succ) {
-        ++remaining;
-    }
-    Enable();
-    while (remaining--) {
+    // Offer the frame to matching requests oldest first. Requests stay where they are unless
+    // taken, so reads of other types and openers keep their order.
+    for (;;) {
+        unsigned skip = rejected;
+        struct Node* node;
+
         Disable();
-        struct Node* node = RemHead(list);
+        for (node = list->lh_Head; node->ln_Succ; node = node->ln_Succ) {
+            struct IOSana2Req* candidate = (void*)node;
 
-        if (!node) {
-            Enable();
-            break;
+            if (candidate->ios2_BufferManagement != opener ||
+                (!orphan && packetType(candidate->ios2_PacketType) != packetType(type))) {
+                continue;
+            }
+            if (!skip) {
+                break;
+            }
+            --skip;
         }
+        if (!node->ln_Succ) {
+            Enable();
+            return FALSE;
+        }
+        struct Node* previous = node->ln_Pred;
         struct IOSana2Req* request = (void*)node;
 
-        if (request->ios2_BufferManagement != opener ||
-            (!orphan && packetType(request->ios2_PacketType) != packetType(type))) {
-            AddTail(list, node);
-            Enable();
-            continue;
-        }
+        Remove(node);
         unit->active = request;
         unit->aborted = FALSE;
         Enable();
@@ -487,7 +493,18 @@ static BOOL deliverPacket(struct VNetUnit* unit, struct VNetOpener* opener, stru
         if (unit->aborted) {
             replyRequest(unit, request, IOERR_ABORTED, 0);
         } else if (!accepted) {
-            AddTail(list, node);
+            // The filter declined: put the request back after its predecessor, which an
+            // abort may have removed in the meantime.
+            struct Node* after = NULL;
+
+            for (struct Node* n = list->lh_Head; n->ln_Succ; n = n->ln_Succ) {
+                if (n == previous) {
+                    after = n;
+                    break;
+                }
+            }
+            Insert(list, node, after);
+            ++rejected;
         } else {
             replyRequest(unit, request, copied ? 0 : S2ERR_NO_RESOURCES, copied ? 0 : S2WERR_BUFF_ERROR);
         }
@@ -499,7 +516,6 @@ static BOOL deliverPacket(struct VNetUnit* unit, struct VNetOpener* opener, stru
             return TRUE;
         }
     }
-    return FALSE;
 }
 
 void receivePackets(struct VNetUnit* unit)

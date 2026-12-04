@@ -72,9 +72,13 @@ struct VNetBase {
     BPTR seglist;
     struct SignalSemaphore semaphore;
     struct List units;
+    UWORD* reset_stub;
+    APTR old_cold_reboot;
 };
 
 extern const char deviceName[];
+BOOL installResetHook(struct VNetBase* base);
+BOOL removeResetHook(struct VNetBase* base);
 void unitTask(void);
 BOOL openHardware(struct VNetUnit* unit);
 BOOL closeHardware(struct VNetUnit* unit);

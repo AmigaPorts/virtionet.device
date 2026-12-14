@@ -8,7 +8,7 @@
 
 void replyRequest(struct VNetUnit* unit, struct IOSana2Req* request, BYTE error, ULONG wire)
 {
-    struct ExecBase* SysBase = unit->base->exec_base;
+    VNET_EXEC(unit->base);
 
     request->ios2_Req.io_Error = error;
     if (request->ios2_Req.io_Message.mn_Length >= sizeof(*request)) {
@@ -19,7 +19,7 @@ void replyRequest(struct VNetUnit* unit, struct IOSana2Req* request, BYTE error,
 
 void flushRequests(struct VNetUnit* unit, struct VNetOpener* opener, ULONG which, BYTE error, ULONG wire)
 {
-    struct ExecBase* SysBase = unit->base->exec_base;
+    VNET_EXEC(unit->base);
     struct List* lists[] = {&unit->reads, &unit->writes, &unit->orphans, &unit->events, &unit->queue->mp_MsgList};
     static const ULONG kinds[] = {FLUSH_DATA, FLUSH_DATA, FLUSH_DATA, FLUSH_EVENTS, FLUSH_QUEUED};
 
@@ -56,28 +56,57 @@ void flushRequests(struct VNetUnit* unit, struct VNetOpener* opener, ULONG which
     Enable();
 }
 
+#ifdef __amigaos4__
+// Poll completions independently of the one-second link and transmit watchdog.
+enum { POLLS_PER_SECOND = 250 };
+#endif
+
 static void startTick(struct VNetUnit* unit)
 {
-    struct ExecBase* SysBase = unit->base->exec_base;
+    VNET_EXEC(unit->base);
 
     unit->timer->tr_node.io_Command = TR_ADDREQUEST;
+#ifdef __amigaos4__
+    unit->timer->tr_time.tv_secs = 0;
+    unit->timer->tr_time.tv_micro = 1000000 / POLLS_PER_SECOND;
+#else
     unit->timer->tr_time.tv_secs = 1;
     unit->timer->tr_time.tv_micro = 0;
+#endif
     SendIO(&unit->timer->tr_node);
 }
 
+#ifdef __amigaos4__
+void unitTask(struct VNetUnit* unit)
+{
+    VNET_EXEC(unit->base);
+    unsigned polls = 0;
+    unit->worker = FindTask(NULL);
+#else
 void unitTask(void)
 {
     struct ExecBase* SysBase = *(struct ExecBase**)4;
     struct VNetUnit* unit = FindTask(NULL)->tc_UserData;
+#endif
     BOOL tick_pending = FALSE;
 
+#ifdef __amigaos4__
+    unit->queue = AllocSysObject(ASOT_PORT, NULL);
+    unit->timer_port = AllocSysObject(ASOT_PORT, NULL);
+#else
     unit->queue = CreateMsgPort();
     unit->timer_port = CreateMsgPort();
+#endif
     if (!unit->queue || !unit->timer_port) {
         goto done;
     }
+#ifdef __amigaos4__
+    const struct TagItem timer_tags[] = {
+        {ASOIOR_Size, sizeof(*unit->timer)}, {ASOIOR_ReplyPort, (ULONG)unit->timer_port}, {TAG_DONE, 0}};
+    unit->timer = AllocSysObject(ASOT_IOREQUEST, timer_tags);
+#else
     unit->timer = (void*)CreateIORequest(unit->timer_port, sizeof(*unit->timer));
+#endif
     if (!unit->timer) {
         goto done;
     }
@@ -85,6 +114,13 @@ void unitTask(void)
         unit->timer->tr_node.io_Device = NULL;
         goto done;
     }
+#ifdef __amigaos4__
+    unit->timer_iface =
+        (struct TimerIFace*)GetInterface((struct Library*)unit->timer->tr_node.io_Device, "main", 1, NULL);
+    if (!unit->timer_iface) {
+        goto done;
+    }
+#endif
     // A setup failure is not latched: the task exits and the next OpenDevice retries.
     if (!openHardware(unit)) {
         goto done;
@@ -94,8 +130,11 @@ void unitTask(void)
     startTick(unit);
     tick_pending = TRUE;
     while (!unit->quit) {
-        Wait((1UL << unit->queue->mp_SigBit) | (1UL << unit->irq_signal) | (1UL << unit->timer_port->mp_SigBit) |
-            SIGBREAKF_CTRL_C);
+        ULONG signals = (1UL << unit->queue->mp_SigBit) | (1UL << unit->timer_port->mp_SigBit) | SIGBREAKF_CTRL_C;
+#ifndef __amigaos4__
+        signals |= 1UL << unit->irq_signal;
+#endif
+        Wait(signals);
         ObtainSemaphore(&unit->semaphore);
         BOOL tick = CheckIO(&unit->timer->tr_node) != NULL;
 
@@ -131,7 +170,14 @@ void unitTask(void)
         if (unit->hardware.online) {
             BOOL before = unit->hardware.link;
 
+            BOOL maintenance = tick;
+#ifdef __amigaos4__
             if (tick) {
+                polls = (polls + 1) % POLLS_PER_SECOND;
+                maintenance = polls == 0;
+            }
+#endif
+            if (maintenance) {
                 if (!virtioUpdateLink(&unit->hardware)) {
                     unit->failed = TRUE;
                 }
@@ -180,19 +226,37 @@ done:
             }
         }
     }
+#ifdef __amigaos4__
+    if (unit->timer_iface) {
+        DropInterface((struct Interface*)unit->timer_iface);
+        unit->timer_iface = NULL;
+    }
+#endif
     if (unit->timer) {
         if (unit->timer->tr_node.io_Device) {
             CloseDevice(&unit->timer->tr_node);
         }
+#ifdef __amigaos4__
+        FreeSysObject(ASOT_IOREQUEST, unit->timer);
+#else
         DeleteIORequest(&unit->timer->tr_node);
+#endif
         unit->timer = NULL;
     }
     if (unit->queue) {
+#ifdef __amigaos4__
+        FreeSysObject(ASOT_PORT, unit->queue);
+#else
         DeleteMsgPort(unit->queue);
+#endif
         unit->queue = NULL;
     }
     if (unit->timer_port) {
+#ifdef __amigaos4__
+        FreeSysObject(ASOT_PORT, unit->timer_port);
+#else
         DeleteMsgPort(unit->timer_port);
+#endif
         unit->timer_port = NULL;
     }
     Forbid();

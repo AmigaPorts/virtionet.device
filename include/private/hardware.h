@@ -4,6 +4,14 @@
 #include <exec/libraries.h>
 #include <libraries/openpci.h>
 
+#ifdef __amigaos4__
+typedef struct PCIEIFace VNetPci;
+#define VNET_PCI IPCIE
+#else
+typedef struct Library VNetPci;
+#define VNET_PCI PCIEBase
+#endif
+
 enum {
     VIRTIO_VENDOR = 0x1af4,
     VIRTIO_NET_MODERN = 0x1041,
@@ -21,7 +29,7 @@ struct VirtioQueue {
 };
 
 struct VirtioHardware {
-    struct Library* pci;
+    VNetPci* pci;
     struct pci_dev* device;
     struct Node owner;
     UBYTE* bars[VIRTIO_BAR_COUNT];
@@ -48,8 +56,8 @@ struct VirtioLink {
     BOOL reported;
 };
 
-BOOL isVirtioNet(struct Library* PCIEBase, struct pci_dev* device);
-BOOL openVirtio(struct VirtioHardware* nic, struct Library* pci, struct pci_dev* device);
+BOOL isVirtioNet(VNetPci* pci, struct pci_dev* device);
+BOOL openVirtio(struct VirtioHardware* nic, VNetPci* pci, struct pci_dev* device);
 void closeVirtio(struct VirtioHardware* nic);
 BOOL virtioReset(struct VirtioHardware* nic);
 BOOL virtioNegotiate(struct VirtioHardware* nic);

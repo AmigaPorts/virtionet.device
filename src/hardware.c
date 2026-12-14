@@ -21,7 +21,7 @@ enum {
     RESET_POLLS = 100000
 };
 
-BOOL isVirtioNet(struct Library* PCIEBase, struct pci_dev* device)
+BOOL isVirtioNet(VNetPci* VNET_PCI, struct pci_dev* device)
 {
     if (!device || device->vendor != VIRTIO_VENDOR) {
         return FALSE;
@@ -37,7 +37,7 @@ BOOL isVirtioNet(struct Library* PCIEBase, struct pci_dev* device)
 
 static UBYTE* mapBar(struct VirtioHardware* nic, unsigned bar, ULONG offset, ULONG length)
 {
-    struct Library* PCIEBase = nic->pci;
+    VNetPci* VNET_PCI = nic->pci;
 
     if (bar >= VIRTIO_BAR_COUNT) {
         return NULL;
@@ -58,12 +58,20 @@ static UBYTE* mapBar(struct VirtioHardware* nic, unsigned bar, ULONG offset, ULO
             return NULL;
         }
 
+#ifdef __amigaos4__
+        // The native library already mapped the BAR, including any 64-bit bus address.
+        if (size - 1 > ~0UL - address) {
+            return NULL;
+        }
+        nic->bars[bar] = (UBYTE*)address;
+#else
         ULONG bus = (ULONG)pci_logic_to_physic_addr((APTR)address, nic->device);
 
         nic->bars[bar] = bus ? ObtainPCIRegion(nic->device, bus, size) : NULL;
         if (!nic->bars[bar]) {
             return NULL;
         }
+#endif
         nic->bar_sizes[bar] = size;
     }
 
@@ -76,7 +84,7 @@ static UBYTE* mapBar(struct VirtioHardware* nic, unsigned bar, ULONG offset, ULO
 
 static BOOL findCapabilities(struct VirtioHardware* nic)
 {
-    struct Library* PCIEBase = nic->pci;
+    VNetPci* VNET_PCI = nic->pci;
     struct pci_dev* device = nic->device;
 
     if (!(pci_read_config_word(PCI_STATUS, device) & PCI_STATUS_CAPABILITIES)) {
@@ -133,14 +141,14 @@ static BOOL findCapabilities(struct VirtioHardware* nic)
 
 static void setStatus(struct VirtioHardware* nic, UBYTE status)
 {
-    struct Library* PCIEBase = nic->pci;
+    VNetPci* VNET_PCI = nic->pci;
 
     pci_outb(status, nic->common + VIRTIO_COMMON_STATUS);
 }
 
 static UBYTE getStatus(struct VirtioHardware* nic)
 {
-    struct Library* PCIEBase = nic->pci;
+    VNetPci* VNET_PCI = nic->pci;
 
     return pci_inb(nic->common + VIRTIO_COMMON_STATUS);
 }
@@ -160,7 +168,7 @@ BOOL virtioReset(struct VirtioHardware* nic)
 
 static ULONG readFeatures(struct VirtioHardware* nic, ULONG select)
 {
-    struct Library* PCIEBase = nic->pci;
+    VNetPci* VNET_PCI = nic->pci;
 
     pci_outl(select, nic->common + VIRTIO_COMMON_DEVICE_FEATURE_SELECT);
 
@@ -169,7 +177,7 @@ static ULONG readFeatures(struct VirtioHardware* nic, ULONG select)
 
 static void writeFeatures(struct VirtioHardware* nic, ULONG select, ULONG features)
 {
-    struct Library* PCIEBase = nic->pci;
+    VNetPci* VNET_PCI = nic->pci;
 
     pci_outl(select, nic->common + VIRTIO_COMMON_DRIVER_FEATURE_SELECT);
     pci_outl(features, nic->common + VIRTIO_COMMON_DRIVER_FEATURE);
@@ -177,7 +185,7 @@ static void writeFeatures(struct VirtioHardware* nic, ULONG select, ULONG featur
 
 BOOL virtioNegotiate(struct VirtioHardware* nic)
 {
-    struct Library* PCIEBase = nic->pci;
+    VNetPci* VNET_PCI = nic->pci;
 
     if (!virtioReset(nic)) {
         return FALSE;
@@ -221,9 +229,9 @@ BOOL virtioNegotiate(struct VirtioHardware* nic)
     return FALSE;
 }
 
-BOOL openVirtio(struct VirtioHardware* nic, struct Library* PCIEBase, struct pci_dev* device)
+BOOL openVirtio(struct VirtioHardware* nic, VNetPci* VNET_PCI, struct pci_dev* device)
 {
-    if (!nic || nic->device || !PCIEBase || !isVirtioNet(PCIEBase, device) ||
+    if (!nic || nic->device || !VNET_PCI || !isVirtioNet(VNET_PCI, device) ||
         !(pci_read_config_word(PCI_COMMAND, device) & PCI_COMMAND_MEMORY)) {
         return FALSE;
     }
@@ -238,7 +246,7 @@ BOOL openVirtio(struct VirtioHardware* nic, struct Library* PCIEBase, struct pci
         return FALSE;
     }
 
-    nic->pci = PCIEBase;
+    nic->pci = VNET_PCI;
     nic->device = device;
     if (!findCapabilities(nic) || !virtioNegotiate(nic)) {
         closeVirtio(nic);
@@ -251,7 +259,7 @@ BOOL openVirtio(struct VirtioHardware* nic, struct Library* PCIEBase, struct pci
 void closeVirtio(struct VirtioHardware* nic)
 {
     if (nic && nic->device) {
-        struct Library* PCIEBase = nic->pci;
+        VNetPci* VNET_PCI = nic->pci;
 
         if (nic->common) {
             virtioReset(nic);
@@ -259,7 +267,9 @@ void closeVirtio(struct VirtioHardware* nic)
 
         for (unsigned i = 0; i < VIRTIO_BAR_COUNT; ++i) {
             if (nic->bars[i]) {
+#ifndef __amigaos4__
                 ReleasePCIRegion(nic->device, nic->bars[i]);
+#endif
                 nic->bars[i] = NULL;
             }
         }
@@ -281,7 +291,7 @@ BOOL readVirtioLink(const struct VirtioHardware* nic, struct VirtioLink* link)
         return FALSE;
     }
 
-    struct Library* PCIEBase = nic->pci;
+    VNetPci* VNET_PCI = nic->pci;
 
     link->reported = !!(nic->features & VIRTIO_NET_F_STATUS);
     link->up = TRUE;

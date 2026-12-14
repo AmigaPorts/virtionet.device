@@ -6,9 +6,9 @@
 #define __NOLIBBASE__
 #include <proto/exec.h>
 
-void beginIO(struct IOSana2Req* request asm("a1"), struct VNetBase* base asm("a6"))
+void beginIO(struct IOSana2Req* request VNET_REG("a1"), struct VNetBase* base VNET_REG("a6"))
 {
-    struct ExecBase* SysBase = base->exec_base;
+    VNET_EXEC(base);
     struct VNetUnit* unit = (void*)request->ios2_Req.io_Unit;
 
     request->ios2_Req.io_Error = 0;
@@ -16,9 +16,9 @@ void beginIO(struct IOSana2Req* request asm("a1"), struct VNetBase* base asm("a6
     PutMsg(unit->queue, &request->ios2_Req.io_Message);
 }
 
-LONG abortIO(struct IOSana2Req* request asm("a1"), struct VNetBase* base asm("a6"))
+LONG abortIO(struct IOSana2Req* request VNET_REG("a1"), struct VNetBase* base VNET_REG("a6"))
 {
-    struct ExecBase* SysBase = base->exec_base;
+    VNET_EXEC(base);
     struct VNetUnit* unit = (void*)request->ios2_Req.io_Unit;
     LONG result = IOERR_NOCMD;
 

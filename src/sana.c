@@ -12,7 +12,11 @@
 static const UWORD commands[] = {NSCMD_DEVICEQUERY, CMD_READ, CMD_WRITE, CMD_FLUSH, S2_DEVICEQUERY,
     S2_GETSTATIONADDRESS, S2_CONFIGINTERFACE, S2_ADDMULTICASTADDRESS, S2_DELMULTICASTADDRESS, S2_ADDMULTICASTADDRESSES,
     S2_DELMULTICASTADDRESSES, S2_MULTICAST, S2_BROADCAST, S2_TRACKTYPE, S2_UNTRACKTYPE, S2_GETTYPESTATS,
-    S2_GETSPECIALSTATS, S2_GETGLOBALSTATS, S2_ONEVENT, S2_READORPHAN, S2_ONLINE, S2_OFFLINE, 0};
+    S2_GETSPECIALSTATS, S2_GETGLOBALSTATS, S2_ONEVENT, S2_READORPHAN, S2_ONLINE, S2_OFFLINE,
+#ifdef __amigaos4__
+    S2_SANA2HOOK,
+#endif
+    0};
 
 static int compareAddress(const UBYTE* left, const UBYTE* right)
 {
@@ -63,7 +67,7 @@ static void accountPacket(struct VNetUnit* unit, ULONG type, ULONG bytes, BOOL s
 
 void reportEvents(struct VNetUnit* unit, ULONG events)
 {
-    struct ExecBase* SysBase = unit->base->exec_base;
+    VNET_EXEC(unit->base);
 
     Disable();
     struct Node* next;
@@ -84,7 +88,7 @@ void reportEvents(struct VNetUnit* unit, ULONG events)
 
 static BOOL multicastCommand(struct VNetUnit* unit, struct IOSana2Req* request)
 {
-    struct ExecBase* SysBase = unit->base->exec_base;
+    VNET_EXEC(unit->base);
     struct VNetOpener* opener = request->ios2_BufferManagement;
     UWORD command = request->ios2_Req.io_Command;
     BOOL range = command == S2_ADDMULTICASTADDRESSES || command == S2_DELMULTICASTADDRESSES;
@@ -110,7 +114,7 @@ static BOOL multicastCommand(struct VNetUnit* unit, struct IOSana2Req* request)
     }
     if (add) {
         if (!found) {
-            found = AllocMem(sizeof(*found), MEMF_PUBLIC | MEMF_CLEAR);
+            found = VNET_ALLOC(sizeof(*found));
             if (!found) {
                 request->ios2_Req.io_Error = S2ERR_NO_RESOURCES;
                 request->ios2_WireError = S2WERR_MULTICAST_FULL;
@@ -126,15 +130,13 @@ static BOOL multicastCommand(struct VNetUnit* unit, struct IOSana2Req* request)
         request->ios2_WireError = S2WERR_BAD_MULTICAST;
     } else if (!--found->references) {
         Remove(&found->node);
-        FreeMem(found, sizeof(*found));
+        VNET_FREE(found, sizeof(*found));
     }
     return TRUE;
 }
 
 static BOOL bringOnline(struct VNetUnit* unit, struct IOSana2Req* request)
 {
-    struct ExecBase* SysBase = unit->base->exec_base;
-
     if (!unit->configured) {
         request->ios2_Req.io_Error = S2ERR_BAD_STATE;
         request->ios2_WireError = S2WERR_NOT_CONFIGURED;
@@ -149,7 +151,11 @@ static BOOL bringOnline(struct VNetUnit* unit, struct IOSana2Req* request)
         request->ios2_WireError = S2WERR_RCVREL_HDW_ERR;
         return TRUE;
     }
+#ifdef __amigaos4__
+    struct TimerIFace* ITimer = unit->timer_iface;
+#else
     struct Library* TimerBase = (void*)unit->timer->tr_node.io_Device;
+#endif
 
     for (unsigned i = 0; i < sizeof(unit->stats); ++i) {
         ((UBYTE*)&unit->stats)[i] = 0;
@@ -171,13 +177,12 @@ static BOOL bringOnline(struct VNetUnit* unit, struct IOSana2Req* request)
     if (unit->hardware.link) {
         reportEvents(unit, S2EVENT_CONNECT);
     }
-    (void)SysBase;
     return TRUE;
 }
 
 BOOL performIO(struct VNetUnit* unit, struct IOSana2Req* request)
 {
-    struct ExecBase* SysBase = unit->base->exec_base;
+    VNET_EXEC(unit->base);
 
     if (request->ios2_Req.io_Command == NSCMD_DEVICEQUERY) {
         struct IOStdReq* standard = (void*)request;
@@ -207,6 +212,16 @@ BOOL performIO(struct VNetUnit* unit, struct IOSana2Req* request)
     }
     struct List* pending = NULL;
 
+#ifdef __amigaos4__
+    UWORD command = request->ios2_Req.io_Command;
+    if (command == S2_SANA2HOOK) {
+        return installCopyHook(opener, request);
+    }
+    if (command == CMD_READ || command == CMD_WRITE || command == S2_MULTICAST || command == S2_BROADCAST ||
+        command == S2_READORPHAN) {
+        opener->io_started = TRUE;
+    }
+#endif
     switch (request->ios2_Req.io_Command) {
         case S2_DEVICEQUERY: {
             struct Sana2DeviceQuery* query = request->ios2_StatData;
@@ -334,7 +349,7 @@ BOOL performIO(struct VNetUnit* unit, struct IOSana2Req* request)
                     request->ios2_WireError = S2WERR_ALREADY_TRACKED;
                     break;
                 }
-                type = AllocMem(sizeof(*type), MEMF_PUBLIC | MEMF_CLEAR);
+                type = VNET_ALLOC(sizeof(*type));
                 if (!type) {
                     request->ios2_Req.io_Error = S2ERR_NO_RESOURCES;
                     break;
@@ -346,7 +361,7 @@ BOOL performIO(struct VNetUnit* unit, struct IOSana2Req* request)
                 request->ios2_WireError = S2WERR_NOT_TRACKED;
             } else if (request->ios2_Req.io_Command == S2_UNTRACKTYPE) {
                 Remove(&type->node);
-                FreeMem(type, sizeof(*type));
+                VNET_FREE(type, sizeof(*type));
             } else if (!request->ios2_StatData) {
                 goto bad_stat;
             } else {
@@ -433,8 +448,8 @@ static BOOL acceptsAddress(struct VNetUnit* unit, struct VNetOpener* opener, con
 static BOOL deliverPacket(struct VNetUnit* unit, struct VNetOpener* opener, struct List* list, UBYTE* packet,
     unsigned length, ULONG type, BOOL orphan)
 {
-    struct ExecBase* SysBase = unit->base->exec_base;
-    struct Library* UtilityBase = unit->base->utility_base;
+    VNET_EXEC(unit->base);
+    VNET_UTILITY(unit->base);
     unsigned rejected = 0;
 
     // Offer the frame to matching requests oldest first. Requests stay where they are unless
@@ -486,7 +501,11 @@ static BOOL deliverPacket(struct VNetUnit* unit, struct VNetOpener* opener, stru
         request->ios2_DataLength = raw ? length : type <= 1500 ? type : length - 14;
         UBYTE* data = packet + (raw ? 0 : 14);
         BOOL accepted = orphan || !opener->filter || CallHookPkt(opener->filter, request, data);
+#ifdef __amigaos4__
+        BOOL copied = accepted && copyPacket(unit, request, S2_CopyToBuff, request->ios2_Data, data);
+#else
         BOOL copied = accepted && opener->receive(request->ios2_Data, data, request->ios2_DataLength);
+#endif
 
         Disable();
         unit->active = NULL;
@@ -583,7 +602,7 @@ void receivePackets(struct VNetUnit* unit)
 
 void transmitPackets(struct VNetUnit* unit)
 {
-    struct ExecBase* SysBase = unit->base->exec_base;
+    VNET_EXEC(unit->base);
     struct VirtioHardware* nic = &unit->hardware;
     unsigned completed = virtioTxCompleted(nic);
 
@@ -614,7 +633,9 @@ void transmitPackets(struct VNetUnit* unit)
         if (!request) {
             break;
         }
+#ifndef __amigaos4__
         struct VNetOpener* opener = request->ios2_BufferManagement;
+#endif
         UBYTE* packet = virtioTxBuffer(nic, nic->tx_producer);
         BOOL raw = request->ios2_Req.io_Flags & SANA2IOF_RAW;
 
@@ -625,7 +646,11 @@ void transmitPackets(struct VNetUnit* unit)
             packet[12] = type >> 8;
             packet[13] = type;
         }
+#ifdef __amigaos4__
+        BOOL copied = copyPacket(unit, request, S2_CopyFromBuff, packet + (raw ? 0 : 14), request->ios2_Data);
+#else
         BOOL copied = opener->transmit(packet + (raw ? 0 : 14), request->ios2_Data, request->ios2_DataLength);
+#endif
 
         Disable();
         unit->active = NULL;

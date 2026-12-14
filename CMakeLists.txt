@@ -15,6 +15,11 @@ endif()
 
 get_verstring(VERSTRING)
 
+if(AMIGAOS4)
+    add_subdirectory(src/os4)
+    return()
+endif()
+
 add_library(hardware_virtioinfo OBJECT src/hardware.c)
 target_include_directories(hardware_virtioinfo PUBLIC include/private)
 target_link_libraries(hardware_virtioinfo PUBLIC pcie)

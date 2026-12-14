@@ -16,16 +16,20 @@ LONG __attribute__((used, section(".text.entry"))) doNotExecute(void)
 }
 
 const char deviceName[] = LIBRARY_NAME;
+
+#ifndef __amigaos4__
 static const char deviceId[] = VERSION_STRING;
 extern const UBYTE rom_end;
 static APTR deviceInit(struct VNetBase* base asm("d0"), BPTR seglist asm("a0"), struct ExecBase* SysBase asm("a6"));
 static BPTR deviceExpunge(struct VNetBase* base asm("a6"));
+static void registerUnits(struct VNetBase* base, struct ExecBase* SysBase, VNetPci* PCIEBase);
+#endif
 
-static LONG deviceOpen(struct IOSana2Req* request asm("a1"), ULONG number asm("d0"), ULONG flags asm("d1"),
-    struct VNetBase* base asm("a6"))
+VNET_LOCAL LONG deviceOpen(struct IOSana2Req* request VNET_REG("a1"), ULONG number VNET_REG("d0"),
+    ULONG flags VNET_REG("d1"), struct VNetBase* base VNET_REG("a6"))
 {
-    struct ExecBase* SysBase = base->exec_base;
-    struct Library* UtilityBase = base->utility_base;
+    VNET_EXEC(base);
+    VNET_UTILITY(base);
     BYTE error = IOERR_OPENFAIL;
     struct VNetUnit* unit = NULL;
     struct VNetOpener* opener = NULL;
@@ -53,7 +57,7 @@ static LONG deviceOpen(struct IOSana2Req* request asm("a1"), ULONG number asm("d
     }
     if (request->ios2_Req.io_Message.mn_Length >= sizeof(*request)) {
         struct TagItem* tags = request->ios2_BufferManagement;
-        opener = AllocMem(sizeof(*opener), MEMF_PUBLIC | MEMF_CLEAR);
+        opener = VNET_ALLOC(sizeof(*opener));
         if (!opener) {
             goto done;
         }
@@ -76,6 +80,7 @@ static LONG deviceOpen(struct IOSana2Req* request asm("a1"), ULONG number asm("d
         unit->ready_signal = 1UL << signal;
         unit->caller = FindTask(NULL);
         SetSignal(0, unit->ready_signal);
+#ifndef __amigaos4__
         unit->task.tc_UserData = unit;
         unit->task.tc_Node.ln_Type = NT_TASK;
         unit->task.tc_Node.ln_Name = (char*)deviceName;
@@ -84,12 +89,23 @@ static LONG deviceOpen(struct IOSana2Req* request asm("a1"), ULONG number asm("d
         unit->task.tc_SPUpper = unit->stack + sizeof(unit->stack);
         unit->task.tc_SPReg = unit->task.tc_SPUpper;
         initializeList(&unit->task.tc_MemEntry);
+#endif
         unit->ready = FALSE;
         unit->quit = FALSE;
         unit->failed = FALSE;
         unit->configured = FALSE;
         unit->running = TRUE;
+#ifdef __amigaos4__
+        const struct TagItem tags[] = {{AT_Param1, (ULONG)unit}, {TAG_DONE, 0}};
+        if (!CreateTask(deviceName, 5, unitTask, 16384, tags)) {
+            unit->running = FALSE;
+            unit->caller = NULL;
+            FreeSignal(signal);
+            goto done;
+        }
+#else
         AddTask(&unit->task, (APTR)unitTask, NULL);
+#endif
         Wait(unit->ready_signal);
         FreeSignal(signal);
         unit->caller = NULL;
@@ -112,7 +128,7 @@ static LONG deviceOpen(struct IOSana2Req* request asm("a1"), ULONG number asm("d
 done:
     if (error) {
         if (opener) {
-            FreeMem(opener, sizeof(*opener));
+            VNET_FREE(opener, sizeof(*opener));
         }
         request->ios2_Req.io_Device = (void*)-1;
         request->ios2_Req.io_Unit = (void*)-1;
@@ -125,7 +141,7 @@ done:
 // Stop an idle unit's task, resetting the device and freeing its DMA memory.
 static void stopUnit(struct VNetUnit* unit)
 {
-    struct ExecBase* SysBase = unit->base->exec_base;
+    VNET_EXEC(unit->base);
 
     if (!unit->running) {
         return;
@@ -135,15 +151,15 @@ static void stopUnit(struct VNetUnit* unit)
     unit->ready_signal = SIGF_SINGLE;
     SetSignal(0, SIGF_SINGLE);
     unit->quit = TRUE;
-    Signal(&unit->task, SIGBREAKF_CTRL_C);
+    Signal(unitWorker(unit), SIGBREAKF_CTRL_C);
     // Signalled once the task has gone, or if its controller would not stop.
     Wait(SIGF_SINGLE);
     unit->caller = NULL;
 }
 
-static BPTR deviceClose(struct IOSana2Req* request asm("a1"), struct VNetBase* base asm("a6"))
+VNET_LOCAL BPTR deviceClose(struct IOSana2Req* request VNET_REG("a1"), struct VNetBase* base VNET_REG("a6"))
 {
-    struct ExecBase* SysBase = base->exec_base;
+    VNET_EXEC(base);
     struct VNetUnit* unit = (void*)request->ios2_Req.io_Unit;
 
     ObtainSemaphore(&base->semaphore);
@@ -156,12 +172,12 @@ static BPTR deviceClose(struct IOSana2Req* request asm("a1"), struct VNetBase* b
         struct Node* node;
 
         while ((node = RemHead(&opener->types))) {
-            FreeMem(node, sizeof(struct VNetType));
+            VNET_FREE(node, sizeof(struct VNetType));
         }
         while ((node = RemHead(&opener->multicast))) {
-            FreeMem(node, sizeof(struct VNetMulticast));
+            VNET_FREE(node, sizeof(struct VNetMulticast));
         }
-        FreeMem(opener, sizeof(*opener));
+        VNET_FREE(opener, sizeof(*opener));
         request->ios2_BufferManagement = NULL;
     }
     --unit->unit.unit_OpenCnt;
@@ -181,9 +197,9 @@ static BPTR deviceClose(struct IOSana2Req* request asm("a1"), struct VNetBase* b
     return expunge ? deviceExpunge(base) : 0;
 }
 
-static BPTR deviceExpunge(struct VNetBase* base asm("a6"))
+VNET_LOCAL BPTR deviceExpunge(struct VNetBase* base VNET_REG("a6"))
 {
-    struct ExecBase* SysBase = base->exec_base;
+    VNET_EXEC(base);
 
     // Exec may call Expunge under Forbid from a low-memory handler, so never wait here.
     base->device.dd_Library.lib_Flags |= LIBF_DELEXP;
@@ -206,10 +222,16 @@ static BPTR deviceExpunge(struct VNetBase* base asm("a6"))
     struct Node* node;
 
     while ((node = RemHead(&base->units))) {
-        FreeMem((UBYTE*)node - offsetof(struct VNetUnit, node), sizeof(struct VNetUnit));
+        VNET_FREE((UBYTE*)node - offsetof(struct VNetUnit, node), sizeof(struct VNetUnit));
     }
     BPTR seglist = base->seglist;
 
+#ifdef __amigaos4__
+    dropInterfaces(base);
+    Remove(&base->device.dd_Library.lib_Node);
+    ReleaseSemaphore(&base->semaphore);
+    DeleteLibrary(&base->device.dd_Library);
+#else
     CloseLibrary(base->pci_base);
     CloseLibrary(base->utility_base);
     Remove(&base->device.dd_Library.lib_Node);
@@ -217,9 +239,11 @@ static BPTR deviceExpunge(struct VNetBase* base asm("a6"))
 
     ReleaseSemaphore(&base->semaphore);
     FreeMem((UBYTE*)base - negative, negative + base->device.dd_Library.lib_PosSize);
+#endif
     return seglist;
 }
 
+#ifndef __amigaos4__
 static ULONG reserved(void)
 {
     return 0;
@@ -272,6 +296,31 @@ static APTR deviceInit(struct VNetBase* base asm("d0"), BPTR seglist asm("a0"), 
     if (!installResetHook(base)) {
         goto fail;
     }
+    registerUnits(base, SysBase, PCIEBase);
+    return base;
+fail:
+    if (PCIEBase) {
+        CloseLibrary(PCIEBase);
+    }
+    if (base->utility_base) {
+        CloseLibrary(base->utility_base);
+    }
+    ULONG negative = base->device.dd_Library.lib_NegSize;
+
+    FreeMem((UBYTE*)base - negative, negative + base->device.dd_Library.lib_PosSize);
+    return NULL;
+}
+#endif
+
+#ifdef __amigaos4__
+void registerUnits(struct VNetBase* base)
+{
+    VNET_EXEC(base);
+    VNetPci* IPCIE = base->pci_base;
+#else
+static void registerUnits(struct VNetBase* base, struct ExecBase* SysBase, VNetPci* PCIEBase)
+{
+#endif
     static const UWORD identifiers[] = {VIRTIO_NET_MODERN, VIRTIO_NET_TRANSITIONAL};
     ULONG number = 0;
 
@@ -279,13 +328,13 @@ static APTR deviceInit(struct VNetBase* base asm("d0"), BPTR seglist asm("a0"), 
         struct pci_dev* board = NULL;
 
         while ((board = pci_find_device(VIRTIO_VENDOR, identifiers[id], board))) {
-            if (!isVirtioNet(PCIEBase, board)) {
+            if (!isVirtioNet(VNET_PCI, board)) {
                 continue;
             }
-            struct VNetUnit* unit = AllocMem(sizeof(*unit), MEMF_PUBLIC | MEMF_CLEAR);
+            struct VNetUnit* unit = VNET_ALLOC(sizeof(*unit));
 
             if (!unit) {
-                return base;
+                return;
             }
             unit->base = base;
             unit->board = board;
@@ -300,16 +349,4 @@ static APTR deviceInit(struct VNetBase* base asm("d0"), BPTR seglist asm("a0"), 
             AddTail(&base->units, &unit->node);
         }
     }
-    return base;
-fail:
-    if (PCIEBase) {
-        CloseLibrary(PCIEBase);
-    }
-    if (base->utility_base) {
-        CloseLibrary(base->utility_base);
-    }
-    ULONG negative = base->device.dd_Library.lib_NegSize;
-
-    FreeMem((UBYTE*)base - negative, negative + base->device.dd_Library.lib_PosSize);
-    return NULL;
 }

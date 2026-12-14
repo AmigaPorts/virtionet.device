@@ -62,6 +62,7 @@ enum {
     // Split virtqueue structures.
     VIRTQ_DESC_SIZE = 16,
     VIRTQ_DESC_F_WRITE = 2,
+    VIRTQ_AVAIL_F_NO_INTERRUPT = 1,
     VIRTQ_AVAIL_IDX = 2,
     VIRTQ_AVAIL_RING = 4,
     VIRTQ_USED_IDX = 2,

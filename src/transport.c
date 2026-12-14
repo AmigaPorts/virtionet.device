@@ -37,21 +37,21 @@ static ULONG getLong(const UBYTE* address)
 
 static void writeWord(struct VirtioHardware* nic, ULONG reg, UWORD value)
 {
-    struct Library* PCIEBase = nic->pci;
+    VNetPci* VNET_PCI = nic->pci;
 
     pci_outw(value, nic->common + reg);
 }
 
 static UWORD readWord(struct VirtioHardware* nic, ULONG reg)
 {
-    struct Library* PCIEBase = nic->pci;
+    VNetPci* VNET_PCI = nic->pci;
 
     return pci_inw(nic->common + reg);
 }
 
 static void writeAddress(struct VirtioHardware* nic, ULONG reg, ULONG address)
 {
-    struct Library* PCIEBase = nic->pci;
+    VNetPci* VNET_PCI = nic->pci;
 
     // 64-bit fields may be written as two 32-bit halves (Virtio 4.1.3.1).
     pci_outl(address, nic->common + reg);
@@ -60,8 +60,11 @@ static void writeAddress(struct VirtioHardware* nic, ULONG reg, ULONG address)
 
 static void notifyQueue(struct VirtioHardware* nic, struct VirtioQueue* queue, UWORD index)
 {
-    struct Library* PCIEBase = nic->pci;
+    VNetPci* VNET_PCI = nic->pci;
 
+#ifdef __amigaos4__
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+#endif
     pci_outw(index, queue->notify);
 }
 
@@ -79,6 +82,10 @@ static void setDescriptor(struct VirtioQueue* queue, UWORD index, ULONG address,
 static void makeAvailable(struct VirtioQueue* queue, UWORD index)
 {
     putWord(queue->avail + VIRTQ_AVAIL_RING + (queue->avail_index % queue->size) * 2, index);
+#ifdef __amigaos4__
+    // Publish packet bytes and descriptors before handing the slot to the device.
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+#endif
     ++queue->avail_index;
     putWord(queue->avail + VIRTQ_AVAIL_IDX, queue->avail_index);
 }
@@ -121,6 +128,9 @@ static BOOL setupQueue(struct VirtioHardware* nic, UWORD number, struct VirtioQu
         queue->desc[i] = 0;
     }
 
+#ifdef __amigaos4__
+    putWord(queue->avail, VIRTQ_AVAIL_F_NO_INTERRUPT);
+#endif
     writeWord(nic, VIRTIO_COMMON_QUEUE_SIZE, size);
     writeAddress(nic, VIRTIO_COMMON_QUEUE_DESC, queue->bus_desc);
     writeAddress(nic, VIRTIO_COMMON_QUEUE_DRIVER, queue->bus_avail);
@@ -158,7 +168,7 @@ BOOL virtioUpdateLink(struct VirtioHardware* nic)
 
 BOOL virtioInterrupt(struct VirtioHardware* nic)
 {
-    struct Library* PCIEBase = nic->pci;
+    VNetPci* VNET_PCI = nic->pci;
 
     if (nic->msix) {
         return nic->online;
@@ -180,7 +190,7 @@ void virtioHalt(struct VirtioHardware* nic)
         return;
     }
 
-    struct Library* PCIEBase = nic->pci;
+    VNetPci* VNET_PCI = nic->pci;
 
     nic->online = FALSE;
     (void)virtioReset(nic);
@@ -208,7 +218,7 @@ BOOL virtioStop(struct VirtioHardware* nic)
 
 BOOL virtioStart(struct VirtioHardware* nic)
 {
-    struct Library* PCIEBase = nic->pci;
+    VNetPci* VNET_PCI = nic->pci;
 
     if (!nic->dma || nic->engines) {
         return FALSE;
@@ -289,6 +299,9 @@ unsigned virtioTxCompleted(struct VirtioHardware* nic)
     struct VirtioQueue* queue = &nic->tx;
     UWORD device = getWord(queue->used + VIRTQ_USED_IDX);
 
+#ifdef __amigaos4__
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+#endif
     // The device may complete buffers out of order; record each, then report the in-order prefix.
     for (; queue->used_index != device; ++queue->used_index) {
         const UBYTE* element = queue->used + VIRTQ_USED_RING + (queue->used_index % queue->size) * VIRTQ_USED_ELEM_SIZE;
@@ -320,6 +333,9 @@ int virtioReceive(struct VirtioHardware* nic, UBYTE** packet)
         return -1;
     }
 
+#ifdef __amigaos4__
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+#endif
     const UBYTE* element = queue->used + VIRTQ_USED_RING + (queue->used_index % queue->size) * VIRTQ_USED_ELEM_SIZE;
     ULONG slot = getLong(element);
     ULONG length = getLong(element + 4);

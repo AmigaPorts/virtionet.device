@@ -28,6 +28,10 @@ int main(void)
 {
     PCIEBase = OpenLibrary("pcie.library", 2);
     if (!PCIEBase) {
+        PCIEBase = OpenLibrary("bcmpcie.library", 2);
+    }
+
+    if (!PCIEBase) {
         return 20;
     }
 
